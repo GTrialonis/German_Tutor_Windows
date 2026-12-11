@@ -8,6 +8,8 @@ from bs4 import BeautifulSoup
 import tkinter.font as tkFont
 import os
 import threading
+import base64
+import wave
 from gtts import gTTS
 import pygame
 import tempfile
@@ -28,6 +30,7 @@ from selenium.webdriver.chrome.service import Service
 import pyperclip
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
+from websockets.sync.client import connect as websocket_connect
 
 # Initialize pygame mixer
 pygame.mixer.init()
@@ -177,8 +180,11 @@ class VocabularyApp:
         self.load_current_voc = 0
 
         # TTS configuration
-        self.tts_voices = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]
-        self.current_voice = "nova"
+        self.tts_voices = [
+            "alloy", "ash", "ballad", "coral", "echo",
+            "sage", "shimmer", "verse", "marin", "cedar"
+        ]
+        self.current_voice = "coral"
 
         # Listening comprehension variables
         self.listening_comprehension_text = ""
@@ -361,6 +367,85 @@ class VocabularyApp:
             ],
         )
         return resp.choices[0].message.content.strip()
+
+    def generate_realtime_audio_file(self, text, voice, audio_path):
+        """Generate a WAV file with the replacement Realtime TTS API."""
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise RuntimeError("OPENAI_API_KEY is not configured")
+
+        url = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini"
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+        }
+        pcm_chunks = []
+
+        with websocket_connect(url, additional_headers=headers, open_timeout=20, close_timeout=20) as websocket:
+            initial = json.loads(websocket.recv(timeout=20))
+            if initial.get("type") != "session.created":
+                raise RuntimeError(f"Unexpected Realtime session event: {initial.get('type')}")
+
+            websocket.send(json.dumps({
+                "type": "session.update",
+                "session": {
+                    "type": "realtime",
+                    "model": "gpt-realtime-2.1-mini",
+                    "instructions": "Read the provided text aloud clearly in German. Do not add commentary.",
+                    "output_modalities": ["audio"],
+                    "audio": {
+                        "input": {
+                            "format": {"type": "audio/pcm", "rate": 24000},
+                        },
+                        "output": {
+                            "format": {"type": "audio/pcm", "rate": 24000},
+                            "voice": voice,
+                        },
+                    },
+                },
+            }))
+
+            while True:
+                event = json.loads(websocket.recv(timeout=20))
+                if event.get("type") == "session.updated":
+                    break
+                if event.get("type") == "error":
+                    raise RuntimeError(event.get("error", "Realtime session configuration failed"))
+
+            websocket.send(json.dumps({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": text}],
+                },
+            }))
+            websocket.send(json.dumps({
+                "type": "response.create",
+                "response": {"output_modalities": ["audio"]},
+            }))
+
+            while True:
+                event = json.loads(websocket.recv(timeout=60))
+                event_type = event.get("type")
+                if event_type in ("response.output_audio.delta", "response.audio.delta"):
+                    pcm_chunks.append(base64.b64decode(event.get("delta", "")))
+                elif event_type == "error":
+                    raise RuntimeError(event.get("error", "Realtime speech generation failed"))
+                elif event_type == "response.done":
+                    status = event.get("response", {}).get("status")
+                    if status != "completed":
+                        raise RuntimeError(f"Realtime speech response ended with status: {status}")
+                    break
+
+        pcm = b"".join(pcm_chunks)
+        if not pcm:
+            raise RuntimeError("Realtime API returned no audio")
+
+        with wave.open(audio_path, "wb") as output:
+            output.setnchannels(1)
+            output.setsampwidth(2)
+            output.setframerate(24000)
+            output.writeframes(pcm)
 
     def trigger_next_word_and_refocus(self, event=None):
         """Triggers next word action and refocuses answer entry"""
@@ -1219,43 +1304,19 @@ class VocabularyApp:
                 if not chunks:
                     return audio_files
                 for idx, chunk in enumerate(chunks):
-                    with tempfile.NamedTemporaryFile(suffix=f'_{idx}.mp3', delete=False) as temp_audio:
+                    with tempfile.NamedTemporaryFile(suffix=f'_{idx}.wav', delete=False) as temp_audio:
                         audio_path = temp_audio.name
                     try:
-                        # Use streaming response API when available to avoid deprecation warning
-                        speech_api = getattr(self.client, 'audio').speech
                         try:
-                            if hasattr(speech_api, 'with_streaming_response'):
-                                with speech_api.with_streaming_response.create(
-                                    model="tts-1", voice=voice, input=chunk
-                                ) as stream:
-                                    # Prefer helper if present
-                                    if hasattr(stream, 'stream_to_file'):
-                                        stream.stream_to_file(audio_path)
-                                    else:
-                                        # Iterate events and write any audio bytes found
-                                        with open(audio_path, 'wb') as wf:
-                                            for evt in stream:
-                                                # try common attribute names
-                                                data = getattr(evt, 'data', None) or getattr(evt, 'chunk', None)
-                                                if isinstance(data, (bytes, bytearray)):
-                                                    wf.write(data)
-                            else:
-                                response = speech_api.create(model="tts-1", voice=voice, input=chunk)
-                                if hasattr(response, 'stream_to_file'):
-                                    response.stream_to_file(audio_path)
-                                else:
-                                    # Last resort: try to extract bytes
-                                    if isinstance(response, (bytes, bytearray)):
-                                        with open(audio_path, 'wb') as wf:
-                                            wf.write(response)
-                                    else:
-                                        raise Exception('No streaming method available on TTS response')
-                        except Exception:
-                            # If streaming failed for any reason, fallback to gTTS
+                            self.generate_realtime_audio_file(chunk, voice, audio_path)
+                        except Exception as realtime_error:
+                            print(f"Realtime TTS failed; using gTTS fallback: {realtime_error}")
                             try:
                                 tts = gTTS(text=chunk, lang='de', slow=False)
-                                tts.save(audio_path)
+                                mp3_path = os.path.splitext(audio_path)[0] + ".mp3"
+                                tts.save(mp3_path)
+                                os.unlink(audio_path)
+                                audio_path = mp3_path
                             except Exception:
                                 raise
                         audio_files.append(audio_path)
@@ -1475,38 +1536,19 @@ class VocabularyApp:
                 if not chunks:
                     return audio_files
                 for idx, chunk in enumerate(chunks):
-                    with tempfile.NamedTemporaryFile(suffix=f'_{idx}.mp3', delete=False) as temp_audio:
+                    with tempfile.NamedTemporaryFile(suffix=f'_{idx}.wav', delete=False) as temp_audio:
                         audio_path = temp_audio.name
                     try:
-                        # Use streaming response API when available to avoid deprecation warning
-                        speech_api = getattr(self.client, 'audio').speech
                         try:
-                            if hasattr(speech_api, 'with_streaming_response'):
-                                with speech_api.with_streaming_response.create(
-                                    model="tts-1", voice=voice, input=chunk
-                                ) as stream:
-                                    if hasattr(stream, 'stream_to_file'):
-                                        stream.stream_to_file(audio_path)
-                                    else:
-                                        with open(audio_path, 'wb') as wf:
-                                            for evt in stream:
-                                                data = getattr(evt, 'data', None) or getattr(evt, 'chunk', None)
-                                                if isinstance(data, (bytes, bytearray)):
-                                                    wf.write(data)
-                            else:
-                                response = speech_api.create(model="tts-1", voice=voice, input=chunk)
-                                if hasattr(response, 'stream_to_file'):
-                                    response.stream_to_file(audio_path)
-                                else:
-                                    if isinstance(response, (bytes, bytearray)):
-                                        with open(audio_path, 'wb') as wf:
-                                            wf.write(response)
-                                    else:
-                                        raise Exception('No streaming method available on TTS response')
-                        except Exception:
+                            self.generate_realtime_audio_file(chunk, voice, audio_path)
+                        except Exception as realtime_error:
+                            print(f"Realtime TTS failed; using gTTS fallback: {realtime_error}")
                             try:
                                 tts = gTTS(text=chunk, lang='de', slow=False)
-                                tts.save(audio_path)
+                                mp3_path = os.path.splitext(audio_path)[0] + ".mp3"
+                                tts.save(mp3_path)
+                                os.unlink(audio_path)
+                                audio_path = mp3_path
                             except Exception:
                                 raise
                         audio_files.append(audio_path)
@@ -3118,7 +3160,7 @@ class VocabularyApp:
         
         try:
             response = self.client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-6-luna",
                 messages=[
                     {"role": "system", "content": "You are a German grammar expert. Provide concise, accurate noun information."},
                     {"role": "user", "content": prompt}
