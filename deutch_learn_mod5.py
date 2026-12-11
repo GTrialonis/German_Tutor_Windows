@@ -1910,7 +1910,7 @@ class VocabularyApp:
             add_buttons=False,
             label_button=("Append", self.append_vocabulary_to_file),
             secondary_label_button=(
-                "Remove words you know",
+                "L.Click then Remove words you know",
                 self.pass_vocabulary_through_filter,
             ),
         )
@@ -2735,7 +2735,7 @@ class VocabularyApp:
             filter_button.pack(side=tk.LEFT, padx=(8, 0))
             Tooltip(
                 filter_button,
-                "Remove entries whose German headword is already in filter_VOC.txt.",
+                "First double Left Click on words that you know then click button to remove them from this vocabulary",
             )
 
         if additional_label_button:
