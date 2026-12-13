@@ -3165,8 +3165,7 @@ class VocabularyApp:
                     {"role": "system", "content": "You are a German grammar expert. Provide concise, accurate noun information."},
                     {"role": "user", "content": prompt}
                 ],
-                max_completion_tokens=250,
-                temperature=0.3
+                max_completion_tokens=250
             )
             
             noun_info = response.choices[0].message.content.strip()
