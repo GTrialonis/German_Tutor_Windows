@@ -4418,15 +4418,17 @@ Rules:
 
         # Build the specific prompt
         prompt = (
-            "Using ONLY these English words from the dictionary:\n" +
+            "Use the English words or phrases from these vocabulary entries:\n" +
             "\n".join(word_pairs) +
             "\n\nCreate exactly 10 complete English sentences. "
-            "Use at least 2 dictionary words per sentence. "
+            "Each sentence must naturally use one or more words or phrases from the vocabulary. "
+            "Each sentence must contain at least 5 and no more than 15 words. "
+            "Make every sentence meaningful, clear, grammatical, and natural. "
             "ONLY output the 10 sentences, with one sentence per line. "
             "Number the sentences but no translations, no explanations, no additional text. "
             "Example format:\n"
             "1) The cat sat on the mat\n"
-            "2) She enjoys reading books\n"
+            "2) She enjoys reading books beside the window\n"
             "... [8 more sentences]"
             f"{variation_hint}"
         )
