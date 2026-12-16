@@ -2135,13 +2135,13 @@ class VocabularyApp:
         screen_width = self.root.winfo_screenwidth()
         screen_height = self.root.winfo_screenheight()
         
-        # Set window size to 1/4 width, 3/4 height (taller for better button visibility)
-        window_width = screen_width // 4
-        window_height = screen_height * 3 // 5
-        
-        # Position about halfway to the right from the middle of the screen
-        x_position = screen_width * 3 // 4 - window_width // 2
-        y_position = (screen_height - window_height) // 2  # Center vertically
+        # Keep the button row visible and reduce the previous height by about a third.
+        window_width = min(max(screen_width // 3, 600), screen_width - 60)
+        window_height = min(window_width * 112 // 100, screen_height - 80) * 2 // 3 + 20
+
+        # Leave a modest inset from the top-right corner.
+        x_position = screen_width - window_width - 40
+        y_position = 40
         
         popup.geometry(f"{window_width}x{window_height}+{x_position}+{y_position}")
         popup.resizable(True, True)  # Make resizable
