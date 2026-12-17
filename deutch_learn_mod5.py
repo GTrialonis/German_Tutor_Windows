@@ -3970,6 +3970,10 @@ Rules:
         """Remove current vocabulary entries whose German headwords are in filter_VOC.txt."""
         try:
             current_content = self.vocabulary_textbox.get("1.0", "end-1c")
+            top_visible_index = self.vocabulary_textbox.index("@0,0")
+            top_visible_line, top_visible_column = (
+                int(part) for part in top_visible_index.split(".", 1)
+            )
         except tk.TclError as error:
             messagebox.showerror(
                 "Vocabulary Error",
@@ -4020,12 +4024,20 @@ Rules:
 
         remaining_lines = []
         removed_count = 0
-        for line in current_content.splitlines(keepends=True):
+        remaining_lines_before_view = 0
+        top_line_was_removed = False
+        for line_number, line in enumerate(
+            current_content.splitlines(keepends=True), start=1
+        ):
             entry = line.rstrip("\r\n")
             if german_headword(entry) in filter_headwords:
                 removed_count += 1
+                if line_number == top_visible_line:
+                    top_line_was_removed = True
             else:
                 remaining_lines.append(line)
+                if line_number < top_visible_line:
+                    remaining_lines_before_view += 1
 
         if not removed_count:
             messagebox.showinfo(
@@ -4041,6 +4053,9 @@ Rules:
 
         self.vocabulary_textbox.delete("1.0", tk.END)
         self.vocabulary_textbox.insert("1.0", remaining_content)
+        restored_line = remaining_lines_before_view + 1
+        restored_column = 0 if top_line_was_removed else top_visible_column
+        self.vocabulary_textbox.yview(f"{restored_line}.{restored_column}")
         self.vocabulary = [
             line.strip() for line in remaining_content.splitlines() if line.strip()
         ]
@@ -4366,21 +4381,57 @@ Rules:
         # First, check if we already have vocabulary loaded in the textbox
         vocab_content = self.vocabulary_textbox.get(1.0, tk.END).strip()
         
-        if vocab_content and self.vocabulary:  # Check if vocabulary textbox has content
+        if vocab_content:
             print("Using existing vocabulary from textbox")
             word_pairs = [line.strip() for line in vocab_content.splitlines() if line.strip()]
         else:
-            # No vocabulary loaded, ask user to select a file
-            filename = filedialog.askopenfilename(filetypes=[("Text files", "*.txt")])
+            vocabulary_directory = r"C:\Users\George\Desktop\German_Study_Files"
+            if not os.path.isdir(vocabulary_directory):
+                messagebox.showerror(
+                    "Vocabulary Folder Not Found",
+                    f"The vocabulary folder does not exist:\n{vocabulary_directory}",
+                    parent=self.root
+                )
+                return
+
+            messagebox.showwarning(
+                "Vocabulary Required",
+                "The Vocabulary (Current) textbox is empty. Select a _VOC.txt file of your choice.",
+                parent=self.root
+            )
+            filename = filedialog.askopenfilename(
+                title="Select a _VOC.txt vocabulary file",
+                initialdir=vocabulary_directory,
+                filetypes=[("Vocabulary files (*_VOC.txt)", "*_VOC.txt")],
+                parent=self.root
+            )
             
             if not filename:  # User cancelled the dialog
                 return
-                
-            if not (filename.endswith("_VOC.txt") or "_VOC.txt" in filename):
+
+            selected_directory = os.path.normcase(os.path.abspath(os.path.dirname(filename)))
+            expected_directory = os.path.normcase(os.path.abspath(vocabulary_directory))
+            try:
+                is_in_vocabulary_directory = (
+                    os.path.commonpath((expected_directory, selected_directory))
+                    == expected_directory
+                )
+            except ValueError:
+                is_in_vocabulary_directory = False
+
+            if not is_in_vocabulary_directory:
+                messagebox.showwarning(
+                    "Invalid Folder",
+                    "Please select a _VOC.txt file from the starting folder or one of its subfolders.",
+                    parent=self.root
+                )
+                return
+
+            if not os.path.basename(filename).lower().endswith("_voc.txt"):
                 messagebox.showwarning(
                     "Invalid File Type",
-                    "Please select a vocabulary file with '_VOC.txt' in the filename.\n\n"
-                    f"Selected file: {os.path.basename(filename)}"
+                    "Only files ending in '_VOC.txt' are accepted.",
+                    parent=self.root
                 )
                 return
                 
@@ -4392,6 +4443,13 @@ Rules:
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to process file: {str(e)}", parent=self.root)
                 return
+
+            self.current_voc_file = filename
+            self.vocabulary_textbox.delete(1.0, tk.END)
+            self.vocabulary_textbox.insert(tk.END, content)
+            self.vocabulary = word_pairs.copy()
+            self.update_vocabulary_label_path()
+            self.set_baseline('Vocabulary (Current)')
         
         # Now create sentences from the word pairs
         if not word_pairs:
